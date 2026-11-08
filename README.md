@@ -225,7 +225,7 @@ A missing config file is a warning — the transformer idles without crashing. A
 
 ## Hot reload
 
-Sending `SIGHUP` to the transformer process re-imports the config file and atomically swaps the live hook set. In-flight hook invocations complete with their old closures; new invocations use the fresh hooks. Errors during reload leave the previous hook set in place — the transformer never runs without hooks after a failed reload.
+The host watches the config file and reloads it automatically when it changes (this is the reload path on Windows, where `SIGHUP` cannot be sent). Bursts of writes are coalesced into one reload. Sending `SIGHUP` to the transformer process also re-imports the config file and atomically swaps the live hook set. In-flight hook invocations complete with their old closures; new invocations use the fresh hooks. Errors during reload leave the previous hook set in place — the transformer never runs without hooks after a failed reload.
 
 The host binary also picks up `SIGHUP` automatically when spawned by the daemon. Manual trigger:
 

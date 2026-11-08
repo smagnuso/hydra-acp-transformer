@@ -5,7 +5,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { loadUserScript } from "../src/host.js";
+import { installReloadTriggers, loadUserScript } from "../src/host.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -145,5 +145,39 @@ export { helper };
       false,
       "old tool:post hook should be gone",
     );
+  });
+});
+
+describe("installReloadTriggers", () => {
+  it("reloads once on a burst of config writes and on SIGHUP, and stops cleanly", async () => {
+    const dir = await makeTempDir();
+    const configPath = join(dir, "transformer.config.js");
+    const reasons: string[] = [];
+    const before = process.listenerCount("SIGHUP");
+    const triggers = installReloadTriggers(
+      configPath,
+      (reason) => {
+        reasons.push(reason);
+      },
+      100,
+    );
+    try {
+      assert.equal(process.listenerCount("SIGHUP"), before + 1);
+      // Live timers: the watcher is non-persistent.
+      await new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 4; i++) {
+        writeFileSync(configPath, `export default ${i};\n`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await new Promise((r) => setTimeout(r, 800));
+      assert.deepEqual(reasons, ["config file changed"]);
+
+      process.emit("SIGHUP");
+      assert.deepEqual(reasons, ["config file changed", "SIGHUP"]);
+    } finally {
+      triggers.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+    assert.equal(process.listenerCount("SIGHUP"), before);
   });
 });

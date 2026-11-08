@@ -4,6 +4,7 @@ import { isTransformerDefinition, type Context, type SetupContext } from "./lib.
 import { TransformerBridge } from "./bridge.js";
 import { loadHostConfig } from "./config.js";
 import { logger, setDebug } from "./util/log.js";
+import { watchConfigPath } from "./util/watch.js";
 
 const log = logger("host");
 
@@ -46,6 +47,37 @@ async function loadWith(
   }
 }
 
+export interface ReloadTriggers {
+  stop: () => void;
+}
+
+/** Run `reload` on SIGHUP and whenever the config file changes (the only
+ * trigger on Windows, where SIGHUP cannot be sent). */
+export function installReloadTriggers(
+  configPath: string,
+  reload: (reason: string) => void | Promise<void>,
+  debounceMs?: number,
+): ReloadTriggers {
+  const onSighup = (): void => {
+    void reload("SIGHUP");
+  };
+  const watcher = watchConfigPath({
+    path: configPath,
+    debounceMs,
+    onChange: () => {
+      void reload("config file changed");
+    },
+    onError: (err) => log.warn(`config watcher error: ${err.message}`),
+  });
+  process.on("SIGHUP", onSighup);
+  return {
+    stop: (): void => {
+      watcher.stop();
+      process.off("SIGHUP", onSighup);
+    },
+  };
+}
+
 export async function runHost(): Promise<void> {
   const config = loadHostConfig();
   setDebug(config.debug);
@@ -77,20 +109,22 @@ export async function runHost(): Promise<void> {
   const bridge = buildBridge(initialDef);
   bridge.start();
 
-  process.on("SIGHUP", async () => {
-    log.info(`SIGHUP — reloading transformer from ${config.configPath}`);
+  const reload = async (reason: string): Promise<void> => {
+    log.info(`${reason}: reloading transformer from ${config.configPath}`);
     bustJitiCache(config.configPath);
     const newDef = await loadUserScriptFromDisk(config.configPath);
     if (!newDef) {
-      log.warn("reload failed or config missing — keeping old hooks");
+      log.warn("reload failed or config missing, keeping old hooks");
       return;
     }
     bridge.replaceDefinition(newDef as UserDefinition);
     log.info("transformer reload complete");
-  });
+  };
+  const triggers = installReloadTriggers(config.configPath, reload);
 
   const shutdown = (sig: string): void => {
     log.info(`${sig} received — shutting down`);
+    triggers.stop();
     bridge.stop();
     setTimeout(() => process.exit(0), 200).unref();
   };
