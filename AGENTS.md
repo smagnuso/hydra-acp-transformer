@@ -130,9 +130,14 @@ User config defaults to `~/.hydra-acp/transformer.config.js`.
   `~/` and `~\` on input only. The full checklist (spawning, renames, signals,
   testing) is in the `hydra-acp/cli` AGENTS.md under "Treat every path as
   possibly Windows-shaped".
-- **User-hook hot reload is `SIGHUP`-driven** (`host.ts`), which cannot be sent
-  on Windows, and the `SIGTERM` handlers never run there (hard kill). Do not add
-  state that must be flushed in a shutdown handler.
+- **User-hook hot reload has two triggers, `SIGHUP` and the config-file
+  watcher** (`util/watch.ts`), both wired in `installReloadTriggers`
+  (`host.ts`) to one shared `reload` function. The watcher is the only trigger
+  on Windows, where `SIGHUP` cannot be sent. Put any new reload logic in
+  `reload`, which keeps the old hooks and logs when the new file fails to load.
+  `SIGTERM` handlers never run on Windows (hard kill), so do not add state that
+  must be flushed in one. The watcher is non-persistent: a test that waits on
+  it must hold a live, non-unref'd timer, or node:test reports "cancelled".
 
 ## Updating this file
 
